@@ -25,9 +25,15 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
+
+try:
+    import torch
+    _HAS_TORCH = True
+except Exception:
+    _HAS_TORCH = False
 
 # ── Optional dependency guard ─────────────────────────────────────────────────────────────────────────────────────
 _HAS_LLMLINGUA = False
@@ -58,14 +64,14 @@ SUMMARY_PREFIX_RE = re.compile(
 )
 
 
-# ── Plugin registration ─────────────────────────────────────────────────────────────────────────────────────
+# ── Plugin registration ──────────────────────────────────────────────────
 
 def register(ctx):
     """Plugin entry point used by the context-engine discovery system."""
     ctx.register_context_engine(LLMLinguaCompressor())
 
 
-# ── Engine implementation ────────────────────────────────────────────────────────────────────────────────────
+# ── Engine implementation ──────────────────────────────────────────────
 
 class LLMLinguaCompressor(ContextEngine):
     """Context engine that uses microsoft/LLMLingua for token-level compression.
@@ -81,7 +87,7 @@ class LLMLinguaCompressor(ContextEngine):
 
     name: str = "llmlingua"
 
-    # ── Construction / lazy init ─────────────────────────────────────────────────────────────────────────────────
+    # ── Construction / lazy init ───────────────────────────────────────
 
     def __init__(
         self,
@@ -118,13 +124,13 @@ class LLMLinguaCompressor(ContextEngine):
         # Reuse built-in compressor for pruning / boundary helpers
         self._builtin = None  # lazy import to avoid heavy deps
 
-    # ── Availability check ───────────────────────────────────────────────────────────────────────────────────────
+    # ── Availability check ───────────────────────────────────────────────
 
     @classmethod
     def is_available(cls) -> bool:
         return _HAS_LLMLINGUA
 
-    # ── ContextEngine interface ─────────────────────────────────────────────────────────────────────────────────────
+    # ── ContextEngine interface ────────────────────────────────────────────
 
     def update_from_response(self, usage: Dict[str, Any]) -> None:
         """Update tracked token usage from an API response."""
@@ -188,7 +194,7 @@ class LLMLinguaCompressor(ContextEngine):
                 logger.warning("LLMLingua compression failed, falling back to builtin summariser")
             return self._fallback_builtin_compress(messages, current_tokens, focus_topic)
 
-        # ── Step 5: assemble result ──────────────────────────────────────────────
+        # ── Step 5: assemble result ───────────────────────────────────────
         compressed_message = {
             "role": "system",
             "content": f"{SUMMARY_PREFIX}\n\n[Earlier conversation compressed with LLMLingua]\n\n{compressed_text}",
@@ -234,7 +240,7 @@ class LLMLinguaCompressor(ContextEngine):
             )
         return self._builtin
 
-    # ── Optional: pre-flight check ─────────────────────────────────────────────────────────────────────────────────────
+    # ── Optional: pre-flight check ──────────────────────────────────────────
 
     def should_compress_preflight(self, messages: List[Dict[str, Any]]) -> bool:
         """Quick rough check before the API call.
@@ -248,7 +254,7 @@ class LLMLinguaCompressor(ContextEngine):
         estimated_tokens = total_chars // 4
         return estimated_tokens >= self.threshold_tokens
 
-    # ── Session lifecycle ──────────────────────────────────────────────────────────────────────────────────────
+    # ── Session lifecycle ──────────────────────────────────────────────────
 
     def on_session_start(self, session_id: str, **kwargs) -> None:
         """Lazy-load the LLMLingua compressor on first session start."""
@@ -259,7 +265,7 @@ class LLMLinguaCompressor(ContextEngine):
         self._compressor = None
         self._compressor_error = None
 
-    # ── Model switch support ─────────────────────────────────────────────────────────────────────────────────────
+    # ── Model switch support ──────────────────────────────────────────────
 
     def update_model(
         self,
@@ -278,7 +284,7 @@ class LLMLinguaCompressor(ContextEngine):
             self._builtin.threshold_tokens = self.threshold_tokens
             self._builtin.tail_token_budget = int(self.threshold_tokens * 0.25)
 
-    # ── Status ─────────────────────────────────────────────────────────────────────────────────────────────
+    # ── Status ───────────────────────────────────────────────────────
 
     def get_status(self) -> Dict[str, Any]:
         status = super().get_status()
@@ -291,7 +297,7 @@ class LLMLinguaCompressor(ContextEngine):
         })
         return status
 
-    # ── Internal helpers ────────────────────────────────────────────────────────────────────────────────────────
+    # ── Internal helpers ───────────────────────────────────────────────
 
     def _ensure_compressor(self) -> bool:
         """Lazy-initialise the LLMLingua PromptCompressor.
@@ -306,10 +312,21 @@ class LLMLinguaCompressor(ContextEngine):
             return False
 
         try:
-            device_map = "cpu" if self._force_cpu else None
+            # LLMLingua-2 模型需要启用 use_llmlingua2 模式
+            # 注：llmlingua 0.2.2 中 device_map=None 且 use_llmlingua2=True 时会触发
+            # "argument of type 'NoneType' is not iterable" bug，所以当 force_cpu=False
+            # 时也显式传 'auto' 而非 None
+            # 另外在 Apple Silicon (MPS) 上需要显式指定 device_map='mps' 或 'cpu'
+            if self._force_cpu:
+                device_map = "cpu"
+            elif _HAS_TORCH and torch.backends.mps.is_available():
+                device_map = "mps"
+            else:
+                device_map = "cpu"
             self._compressor = PromptCompressor(
                 model_name=self._model_name,
                 device_map=device_map,
+                use_llmlingua2=True,
             )
             if not self.quiet_mode:
                 logger.info(
@@ -371,7 +388,7 @@ class LLMLinguaCompressor(ContextEngine):
             result = self._compressor.compress_prompt(
                 text,
                 rate=self._rate,
-                force_tokens=[focus_topic] if focus_topic else None,
+                force_tokens=[focus_topic] if focus_topic else [],
             )
             compressed = result.get("compressed_prompt", "")
             if not compressed:
@@ -386,7 +403,7 @@ class LLMLinguaCompressor(ContextEngine):
             logger.warning("LLMLingua compress_prompt failed: %s", exc)
             return None
 
-    # ── Tool schemas (none for this engine) ────────────────────────────────────────────────────────────────────────────────
+    # ── Tool schemas (none for this engine) ────────────────────────────────────
 
     def get_tool_schemas(self) -> List[Dict[str, Any]]:
         return []
