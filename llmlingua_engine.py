@@ -8,7 +8,7 @@ Configuration (config.yaml):
     context:
         engine: "llmlingua"
         llmlingua:
-            model: "microsoft/llmlingua-2-xlm-roberta-long-context"  # default
+            model: "microsoft/llmlingua-2-xlm-roberta-large-meetingbank"  # default
             rate: 0.5          # compression target ratio (0-1)
             force_cpu: false   # set true to disable MPS on Apple Silicon
             threshold_percent: 0.75
@@ -85,7 +85,7 @@ class LLMLinguaCompressor(ContextEngine):
 
     def __init__(
         self,
-        model: str = "microsoft/llmlingua-2-xlm-roberta-long-context",
+        model: str = "microsoft/llmlingua-2-xlm-roberta-large-meetingbank",
         rate: float = 0.5,
         force_cpu: bool = False,
         threshold_percent: float = 0.75,

@@ -40,7 +40,7 @@ Add to `~/.hermes/config.yaml`:
 context:
   engine: "llmlingua"
   llmlingua:
-    model: "microsoft/llmlingua-2-xlm-roberta-long-context"  # default
+    model: "microsoft/llmlingua-2-xlm-roberta-large-meetingbank"  # default
     rate: 0.5                    # compression ratio (0.1 — 1.0)
     force_cpu: false             # true to disable MPS on Apple Silicon
     threshold_percent: 0.75      # when to trigger compression
@@ -50,7 +50,7 @@ context:
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `model` | `microsoft/llmlingua-2-xlm-roberta-long-context` | LLMLingua model name |
+| `model` | `microsoft/llmlingua-2-xlm-roberta-large-meetingbank` | LLMLingua model name |
 | `rate` | `0.5` | Target compression ratio |
 | `force_cpu` | `false` | Disable MPS / CUDA |
 | `threshold_percent` | `0.75` | Compress when tokens exceed `context_length × threshold_percent` |
